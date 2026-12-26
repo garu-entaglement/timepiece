@@ -41,14 +41,14 @@ button.secondary{width:100%;margin-top:9px}
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">指定の8音を2回だけ鳴らします（BPM 50、ピアノと電子チャイムの中間の音、約19.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+<p class="note">指定の8音を2回だけ鳴らします（BPM 100、ピアノと電子チャイムの中間の音、約14.4秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const LEGACY='daily-chime-v1', KEY=LEGACY+'-times', LAST=LEGACY+'-fired';
-const Q=60/50;
-const SCORE=Object.freeze([[69,1],[65,1],[60,0.5],[67,1.5],[67,1],[60,1],[69,0.5],[65,1.5]].map(Object.freeze));
+const Q=60/100;
+const SCORE=Object.freeze([[69,2],[65,2],[60,0.5],[67,1.5],[67,2],[60,2],[69,0.5],[65,1.5]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);

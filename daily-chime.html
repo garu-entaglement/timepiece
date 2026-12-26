@@ -24,6 +24,10 @@ button.primary{background:var(--accent);color:#101719;font-weight:700;border:0;w
 button.secondary{width:100%;margin-top:9px}
 .status{margin:18px 0 0;min-height:24px;color:var(--accent);font-size:14px;line-height:1.6}
 .note{color:var(--muted);font-size:12px;line-height:1.8;border-top:1px solid var(--line);padding-top:15px;margin:15px 0 0}
+.schedule-row{display:flex;align-items:center;gap:8px;margin:8px 0}
+.schedule-row input{flex:1;width:0;min-width:0}
+.schedule-row button{flex:none;padding:10px 13px;color:var(--muted)}
+#add{color:var(--accent);margin-top:4px}
 </style>
 </head>
 <body>
@@ -31,33 +35,81 @@ button.secondary{width:100%;margin-top:9px}
 <p class="eyebrow">DAILY CHIME</p><h1>定時チャイム</h1>
 <div class="clock" id="clock" aria-label="現在時刻">--:--:--</div>
 <div class="next" id="next">時刻を設定してください</div>
-<label for="time">毎日鳴らす時刻（端末の現地時刻）</label>
-<input id="time" type="time" step="60" value="07:00" required>
+<label id="scheduleLabel">毎日鳴らす時刻（端末の現地時刻）</label>
+<div id="schedule" aria-labelledby="scheduleLabel"></div>
+<button id="add" class="secondary" type="button">＋ 時刻を追加</button>
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">指定の8音を2回だけ鳴らします（BPM 50、鐘の音、約19.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+<p class="note">指定の8音を2回だけ鳴らします（BPM 50、電子チャイム音、約19.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const KEY='daily-chime-v1', LAST=KEY+'-last';
-const Q=60/50; // 50 BPM; duration in quarter-note beats.
+const LEGACY='daily-chime-v1', KEY=LEGACY+'-times', LAST=LEGACY+'-fired';
+const Q=60/50;
 const SCORE=Object.freeze([[69,1],[65,1],[60,0.5],[67,1.5],[67,1],[60,1],[69,0.5],[65,1.5]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
-let context=null,armed=false,playingUntil=0,checking=false,memoryLast='',storageOK=true;
+let context=null,armed=false,playingUntil=0,checking=false,storageOK=true,memoryFired={};
+const arm=$('arm'),test=$('test'),status=$('status'),list=$('schedule');
 function read(k){try{return localStorage.getItem(k)}catch(e){storageOK=false;return null}}
 function write(k,v){try{localStorage.setItem(k,v)}catch(e){storageOK=false}}
-const time=$('time'),arm=$('arm'),test=$('test'),status=$('status');
-const saved=read(KEY);if(validTime(saved))time.value=saved;
+function parsed(raw,fallback){try{return raw===null?fallback:JSON.parse(raw)}catch(e){return fallback}}
+const normalize=a=>Array.isArray(a)?[...new Set(a.filter(validTime))].sort():null;
+const legacyTime=read(LEGACY);
+let times=normalize(parsed(read(KEY),null))??[validTime(legacyTime)?legacyTime:'07:00'];
+function persist(){write(KEY,JSON.stringify(times))}
 function setStatus(message){status.textContent=message+(storageOK?'':'（ブラウザーの保存は利用できません）')}
-function lastPlayed(){return read(LAST)||memoryLast}
-function markPlayed(key){memoryLast=key;write(LAST,key)}
+function firedMap(){
+ const raw=parsed(read(LAST),{});
+ const out=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+ const old=read(LEGACY+'-last');
+ if(/^\d{4}-\d{2}-\d{2}$/.test(old||'')&&validTime(legacyTime))out[old]=[...new Set([...(Array.isArray(out[old])?out[old]:[]),legacyTime])];
+ for(const [d,arr] of Object.entries(memoryFired))out[d]=[...new Set([...(Array.isArray(out[d])?out[d]:[]),...arr])];
+ return out;
+}
+function hasFired(d,t){const vals=firedMap()[d];return Array.isArray(vals)&&vals.includes(t)}
+function markPlayed(d,t){
+ const m=firedMap();m[d]=[...new Set([...(Array.isArray(m[d])?m[d]:[]),t])];
+ for(const k of Object.keys(m).sort().slice(0,-7))delete m[k];
+ memoryFired=m;write(LAST,JSON.stringify(m));
+}
 function targetFor(now,t){if(!validTime(t))return null;const [h,m]=t.split(':').map(Number);const d=new Date(now);d.setHours(h,m,0,0);return d}
-function due(now,t,last){const target=targetFor(now,t);return !!target&&dateKey(now)!==last&&now-target>=0&&now-target<60000}
-function future(now,t,last){const d=targetFor(now,t);if(!d)return null;if(now-d>=60000||dateKey(now)===last)d.setDate(d.getDate()+1);return d}
+function due(now,t){const target=targetFor(now,t);return !!target&&!hasFired(dateKey(now),t)&&now-target>=0&&now-target<60000}
+function upcoming(now,arr){
+ const candidates=arr.map(t=>{const d=targetFor(now,t);if(!d)return null;if(now-d>=60000||hasFired(dateKey(now),t))d.setDate(d.getDate()+1);return d}).filter(Boolean).sort((a,b)=>a-b);
+ return candidates[0]??null;
+}
+function render(){
+ list.replaceChildren();
+ for(const [i,t] of times.entries()){
+  const row=document.createElement('div');row.className='schedule-row';
+  const input=document.createElement('input');input.type='time';input.step='60';input.value=t;input.required=true;input.setAttribute('aria-label','時刻 '+(i+1));
+  input.addEventListener('change',()=>{
+   if(!validTime(input.value)){input.value=t;return}
+   if(input.value!==t&&times.includes(input.value)){input.value=t;setStatus('この時刻はすでに登録されています。');return}
+   times=normalize(times.map(x=>x===t?input.value:x));persist();render();setStatus('時刻を保存しました。');tick();
+  });
+  const remove=document.createElement('button');remove.type='button';remove.textContent='削除';remove.setAttribute('aria-label',t+' を削除');
+  remove.addEventListener('click',()=>{
+   times=times.filter(x=>x!==t);persist();render();
+   if(!times.length){armed=false;arm.textContent='自動再生を開始'}
+   setStatus('時刻を削除しました。');tick();
+  });
+  row.append(input,remove);list.append(row);
+ }
+}
+$('add').addEventListener('click',()=>{
+ if(times.length>=1440)return;
+ let minute=times.length?Number(times[times.length-1].slice(0,2))*60+Number(times[times.length-1].slice(3))+60:7*60;
+ const format=m=>pad(Math.floor((m%1440)/60))+':'+pad(m%60);
+ while(times.includes(format(minute)))minute++;
+ const t=format(minute);times=normalize([...times,t]);persist();render();
+ setStatus('時刻を追加しました。必要に応じて変更してください。');tick();
+ const input=[...list.querySelectorAll('input')].find(el=>el.value===t);input?.focus();
+});
 function notes(){
  let offset=0;const out=[];
  for(let round=0;round<2;round++)for(const [midi,beats] of SCORE){out.push({freq:440*Math.pow(2,(midi-69)/12),offset,duration:beats*Q});offset+=beats*Q}
@@ -70,26 +122,19 @@ async function unlock(){
  if(context.state!=='running')throw Error('blocked');
 }
 function isPlaying(){return !!context&&context.currentTime<playingUntil}
-// Tuned bell: clear strike, metallic upper partials, progressively shorter decay.
-const BELL=Object.freeze([
- [1.0,0.115,1.25],[2.0,0.043,0.76],[2.76,0.028,0.36],
- [4.08,0.014,0.20],[5.43,0.007,0.12]
-].map(Object.freeze));
+// Soft electronic chime: stable, harmonic, no detuned metallic partials.
+const CHIME=[[1,0.17],[2,0.028],[3,0.006]];
 function play(){
  if(!context||context.state!=='running'||isPlaying())return false;
  const start=context.currentTime+0.025;
  for(const note of notes()){
   const t=start+note.offset,end=t+note.duration;
-  for(const [ratio,level,decay] of BELL){
+  for(const [ratio,level] of CHIME){
    const osc=context.createOscillator(),gain=context.createGain();
-   const attack=t+0.003,release=end-0.065;
-   const fadeLevel=Math.max(0.00012,level*Math.exp(-(release-attack)/decay));
    osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
-   gain.gain.setValueAtTime(0,t);
-   gain.gain.linearRampToValueAtTime(level,attack);
-   gain.gain.exponentialRampToValueAtTime(fadeLevel,release);
-   gain.gain.exponentialRampToValueAtTime(0.0001,end-0.002);
-   gain.gain.linearRampToValueAtTime(0,end);
+   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,t+0.015);
+   gain.gain.exponentialRampToValueAtTime(level*0.62,end-0.075);
+   gain.gain.exponentialRampToValueAtTime(0.0001,end-0.002);gain.gain.linearRampToValueAtTime(0,end);
    osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
    osc.onended=()=>{osc.disconnect();gain.disconnect()};
   }
@@ -98,14 +143,12 @@ function play(){
  return true;
 }
 async function tryAlarm(){
- if(checking||!armed||!context||context.state!=='running'||isPlaying()||!due(new Date(),time.value,lastPlayed()))return;
+ if(checking||!armed||!context||context.state!=='running'||isPlaying()||!times.some(t=>due(new Date(),t)))return;
  checking=true;
  try{
   const run=()=>{
-   const now=new Date();
-   if(armed&&due(now,time.value,lastPlayed())&&play()){
-    markPlayed(dateKey(now));setStatus('定時チャイムを再生しました。次回は翌日です。');
-   }
+   const now=new Date();const t=times.find(x=>due(now,x));
+   if(armed&&t&&play()){markPlayed(dateKey(now),t);setStatus(t+' の定時チャイムを再生しました。')}
   };
   if(navigator.locks&&navigator.locks.request)await navigator.locks.request(KEY,{ifAvailable:true},lock=>{if(lock)run()});
   else run();
@@ -115,18 +158,17 @@ async function tryAlarm(){
 function tick(){
  const now=new Date();
  $('clock').textContent=[now.getHours(),now.getMinutes(),now.getSeconds()].map(pad).join(':');
- const next=future(now,time.value,lastPlayed());
- $('next').textContent=!armed?'未開始':next?'次回：'+(dateKey(next)===dateKey(now)?'今日':'明日')+' '+pad(next.getHours())+':'+pad(next.getMinutes()):'時刻を設定してください';
+ const next=upcoming(now,times);
+ $('next').textContent=!times.length?'時刻を追加してください':!armed?'未開始':next?'次回：'+(dateKey(next)===dateKey(now)?'今日':'明日')+' '+pad(next.getHours())+':'+pad(next.getMinutes()):'時刻を設定してください';
  test.disabled=isPlaying();
  if(armed&&context&&context.state!=='running')setStatus('音声が停止しています。停止ボタンを押し、再び開始してください。');
  void tryAlarm();
 }
-time.addEventListener('change',()=>{if(validTime(time.value)){write(KEY,time.value);setStatus(armed?'時刻を変更しました。':'時刻を保存しました。')}tick()});
 arm.addEventListener('click',async()=>{
  if(armed){armed=false;arm.textContent='自動再生を開始';setStatus('自動再生を停止しました。');tick();return}
- if(!validTime(time.value)){setStatus('時刻を入力してください。');return}
+ if(!times.length){setStatus('時刻を追加してください。');return}
  arm.disabled=true;
- try{await unlock();write(KEY,time.value);armed=true;arm.textContent='自動再生を停止';setStatus('自動再生を開始しました。ページを開いたままにしてください。')}
+ try{await unlock();persist();armed=true;arm.textContent='自動再生を停止';setStatus('自動再生を開始しました。ページを開いたままにしてください。')}
  catch(e){setStatus('音声を有効にできません。このブラウザーの音声設定を確認してください。')}
  finally{arm.disabled=false;tick()}
 });
@@ -136,9 +178,12 @@ test.addEventListener('click',async()=>{
  catch(e){setStatus('音声を再生できませんでした。')}
  finally{tick()}
 });
-window.addEventListener('storage',e=>{if(e.key===KEY&&validTime(e.newValue))time.value=e.newValue;tick()});
+window.addEventListener('storage',e=>{
+ if(e.key===KEY){const a=normalize(parsed(e.newValue,null));if(a){times=a;render();if(!times.length){armed=false;arm.textContent='自動再生を開始'}}}
+ tick()
+});
 document.addEventListener('visibilitychange',tick);
 window.addEventListener('pageshow',tick);
-setInterval(tick,500);tick();
+render();setInterval(tick,500);tick();
 </script>
 </body></html>

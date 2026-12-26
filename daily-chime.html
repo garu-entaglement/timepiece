@@ -41,7 +41,7 @@ button.secondary{width:100%;margin-top:9px}
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">指定の8音を2回だけ鳴らします（BPM 50、ピアノ風の音、約19.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+<p class="note">指定の8音を2回だけ鳴らします（BPM 50、ピアノと電子チャイムの中間の音、約19.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
 </main>
 <script>
 'use strict';
@@ -122,10 +122,10 @@ async function unlock(){
  if(context.state!=='running')throw Error('blocked');
 }
 function isPlaying(){return !!context&&context.currentTime<playingUntil}
-// Piano-like hammer articulation, coupled strings and faster decay of upper harmonics.
+// Mellow piano / electronic chime blend: rounder fundamental with restrained string shimmer.
 const PIANO=[
- [1,0.092,2.8],[1.00085,0.060,2.5],[2.002,0.034,0.82],
- [3.008,0.020,0.48],[4.018,0.010,0.24],[5.034,0.005,0.14]
+ [1,0.131,2.8],[1.000425,0.030,2.5],[2.001,0.031,0.95],
+ [3.004,0.013,0.56],[4.009,0.005,0.24],[5.017,0.0025,0.14]
 ];
 function play(){
  if(!context||context.state!=='running'||isPlaying())return false;

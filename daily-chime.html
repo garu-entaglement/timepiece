@@ -36,13 +36,13 @@ button.secondary{width:100%;margin-top:9px}
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">指定の8音を2回だけ鳴らします（四分音符＝0.5秒、約8秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+<p class="note">指定の8音を2回だけ鳴らします（BPM 50、鐘の音、約19.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const KEY='daily-chime-v1', LAST=KEY+'-last';
-const Q=0.5; // 120 BPM; duration in quarter-note beats.
+const Q=60/50; // 50 BPM; duration in quarter-note beats.
 const SCORE=Object.freeze([[69,1],[65,1],[60,0.5],[67,1.5],[67,1],[60,1],[69,0.5],[65,1.5]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -70,17 +70,29 @@ async function unlock(){
  if(context.state!=='running')throw Error('blocked');
 }
 function isPlaying(){return !!context&&context.currentTime<playingUntil}
+// Tuned bell: clear strike, metallic upper partials, progressively shorter decay.
+const BELL=Object.freeze([
+ [1.0,0.115,1.25],[2.0,0.043,0.76],[2.76,0.028,0.36],
+ [4.08,0.014,0.20],[5.43,0.007,0.12]
+].map(Object.freeze));
 function play(){
  if(!context||context.state!=='running'||isPlaying())return false;
  const start=context.currentTime+0.025;
  for(const note of notes()){
   const t=start+note.offset,end=t+note.duration;
-  const osc=context.createOscillator(),gain=context.createGain();
-  osc.type='sine';osc.frequency.setValueAtTime(note.freq,t);
-  gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(0.15,t+0.008);
-  gain.gain.setValueAtTime(0.15,end-0.025);gain.gain.linearRampToValueAtTime(0,end);
-  osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
-  osc.onended=()=>{osc.disconnect();gain.disconnect()};
+  for(const [ratio,level,decay] of BELL){
+   const osc=context.createOscillator(),gain=context.createGain();
+   const attack=t+0.003,release=end-0.065;
+   const fadeLevel=Math.max(0.00012,level*Math.exp(-(release-attack)/decay));
+   osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
+   gain.gain.setValueAtTime(0,t);
+   gain.gain.linearRampToValueAtTime(level,attack);
+   gain.gain.exponentialRampToValueAtTime(fadeLevel,release);
+   gain.gain.exponentialRampToValueAtTime(0.0001,end-0.002);
+   gain.gain.linearRampToValueAtTime(0,end);
+   osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
+   osc.onended=()=>{osc.disconnect();gain.disconnect()};
+  }
  }
  playingUntil=start+SCORE.reduce((a,n)=>a+n[1],0)*Q*2;
  return true;

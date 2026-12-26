@@ -132,8 +132,11 @@ function play(){
   for(const [ratio,level] of CHIME){
    const osc=context.createOscillator(),gain=context.createGain();
    osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
-   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,t+0.015);
-   gain.gain.exponentialRampToValueAtTime(level*0.62,end-0.075);
+   // Each strike decays smoothly; the two-phrase sequence also gently fades.
+   const peak=level*Math.exp(-note.offset/22);
+   const tail=Math.max(0.00012,peak*0.08);
+   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(peak,t+0.012);
+   gain.gain.exponentialRampToValueAtTime(tail,end-0.04);
    gain.gain.exponentialRampToValueAtTime(0.0001,end-0.002);gain.gain.linearRampToValueAtTime(0,end);
    osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
    osc.onended=()=>{osc.disconnect();gain.disconnect()};

@@ -122,22 +122,23 @@ async function unlock(){
  if(context.state!=='running')throw Error('blocked');
 }
 function isPlaying(){return !!context&&context.currentTime<playingUntil}
-// Soft electronic chime: stable, harmonic, no detuned metallic partials.
-const CHIME=[[1,0.17],[2,0.028],[3,0.006]];
+// Soft electronic chime with a little harmonic texture and an identical attack on every note.
+const CHIME=[[1,0.17,'sine'],[2,0.025,'triangle'],[3,0.012,'sine']];
 function play(){
  if(!context||context.state!=='running'||isPlaying())return false;
  const start=context.currentTime+0.025;
  for(const note of notes()){
   const t=start+note.offset,end=t+note.duration;
-  for(const [ratio,level] of CHIME){
+  for(const [ratio,level,wave] of CHIME){
    const osc=context.createOscillator(),gain=context.createGain();
-   osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
-   // Each strike decays smoothly; the two-phrase sequence also gently fades.
-   const peak=level*Math.exp(-note.offset/22);
-   const tail=Math.max(0.00012,peak*0.08);
-   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(peak,t+0.012);
-   gain.gain.exponentialRampToValueAtTime(tail,end-0.04);
-   gain.gain.exponentialRampToValueAtTime(0.0001,end-0.002);gain.gain.linearRampToValueAtTime(0,end);
+   osc.type=wave;osc.frequency.setValueAtTime(note.freq*ratio,t);
+   // Equal peaks for all pitches; per-note accent and slower exponential decay.
+   const attack=t+0.004,settle=t+0.065,release=end-0.15;
+   const body=level*0.82,tail=body*Math.exp(-(release-settle)/2.8);
+   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,attack);
+   gain.gain.exponentialRampToValueAtTime(body,settle);
+   gain.gain.exponentialRampToValueAtTime(tail,release);
+   gain.gain.linearRampToValueAtTime(0,end);
    osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
    osc.onended=()=>{osc.disconnect();gain.disconnect()};
   }

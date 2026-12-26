@@ -202,21 +202,20 @@ function play(mode='auto'){
   const t=start+note.offset;
   // Dotted-half notes are articulated shorter, but the next beat stays in place.
   const dotted=Math.abs(note.duration-3*Q)<1e-8;
-  const end=t+note.duration-(dotted?0.22:0);
+  // Non-dotted notes retain a quiet 140ms tail across the next note onset.
+  const end=t+note.duration+(dotted?-0.22:0.14);
   for(const [ratio,level,decay,destination] of voices){
    const osc=context.createOscillator(),gain=context.createGain();
    osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
-   const attack=t+0.004,settle=t+0.065,release=end-(dotted?0.46:0.10);
+   const attack=t+0.004,settle=t+0.065,release=end-(dotted?0.46:0.38);
    const body=level*0.82,tail=Math.max(0.00012,body*Math.exp(-(release-settle)/decay));
    gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,attack);
    gain.gain.exponentialRampToValueAtTime(body,settle);
    gain.gain.exponentialRampToValueAtTime(tail,release);
-   if(dotted){
-    // Smooth cosine-shaped tail, exactly zero by the original early note-off.
-    for(let i=1;i<=24;i++){
-     const f=i/24;gain.gain.linearRampToValueAtTime(i===24?0:tail*(1+Math.cos(Math.PI*f))/2,release+(end-release)*f);
-    }
-   }else gain.gain.linearRampToValueAtTime(0,end);
+   // Cosine release: dotted notes keep their original early cutoff; other tails overlap softly.
+   for(let i=1;i<=24;i++){
+    const f=i/24;gain.gain.linearRampToValueAtTime(i===24?0:tail*(1+Math.cos(Math.PI*f))/2,release+(end-release)*f);
+   }
    osc.connect(gain);gain.connect(destination);osc.start(t);osc.stop(end);
    const voice={osc,gain,end};activeVoices.add(voice);
    osc.onended=()=>{activeVoices.delete(voice);osc.disconnect();gain.disconnect()};

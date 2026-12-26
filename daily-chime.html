@@ -28,6 +28,11 @@ button.secondary{width:100%;margin-top:9px}
 .schedule-row input{flex:1;width:0;min-width:0}
 .schedule-row button{flex:none;padding:10px 13px;color:var(--muted)}
 #add{color:var(--accent);margin-top:4px}
+.volume-control{margin-top:20px}
+.volume-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.volume-head label{margin-bottom:4px}
+.volume-head output{color:var(--accent);font:14px ui-monospace,monospace}
+.volume-control input[type=range]{padding:0;accent-color:var(--accent);height:34px;background:transparent;border:0;cursor:pointer}
 </style>
 </head>
 <body>
@@ -38,6 +43,7 @@ button.secondary{width:100%;margin-top:9px}
 <label id="scheduleLabel">毎日鳴らす時刻（端末の現地時刻）</label>
 <div id="schedule" aria-labelledby="scheduleLabel"></div>
 <button id="add" class="secondary" type="button">＋ 時刻を追加</button>
+<div class="volume-control"><div class="volume-head"><label for="volume">音量</label><output id="volumeValue" for="volume">100%</output></div><input id="volume" type="range" min="0" max="150" step="5" value="100" aria-label="チャイムの音量"></div>
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
@@ -47,15 +53,31 @@ button.secondary{width:100%;margin-top:9px}
 'use strict';
 const $=id=>document.getElementById(id);
 const LEGACY='daily-chime-v1', KEY=LEGACY+'-times', LAST=LEGACY+'-fired';
+const VOLUME=LEGACY+'-volume';
 const Q=60/100;
 const SCORE=Object.freeze([[69,2],[65,2],[60,1],[67,3],[67,2],[60,2],[69,1],[65,3]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
-let context=null,armed=false,playingUntil=0,checking=false,storageOK=true,memoryFired={};
+let context=null,master=null,armed=false,playingUntil=0,checking=false,storageOK=true,memoryFired={};
 const arm=$('arm'),test=$('test'),status=$('status'),list=$('schedule');
 function read(k){try{return localStorage.getItem(k)}catch(e){storageOK=false;return null}}
 function write(k,v){try{localStorage.setItem(k,v)}catch(e){storageOK=false}}
+const volumeInput=$('volume'),volumeValue=$('volumeValue');
+const validVolume=v=>v!==null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=150;
+let volume=validVolume(read(VOLUME))?Number(read(VOLUME)):100;
+function updateVolume(){
+ volumeInput.value=String(volume);volumeValue.textContent=volume+'%';
+ if(master&&context&&context.state!=='closed'){
+  const t=context.currentTime;master.gain.cancelScheduledValues(t);master.gain.setTargetAtTime(volume/100,t,0.018);
+ }
+}
+volumeInput.addEventListener('input',()=>{if(validVolume(volumeInput.value)){volume=Number(volumeInput.value);write(VOLUME,String(volume));updateVolume()}});
+updateVolume();
+function ensureMaster(){
+ if(!master){master=context.createGain();master.gain.setValueAtTime(volume/100,context.currentTime);master.connect(context.destination)}
+ return master;
+}
 function parsed(raw,fallback){try{return raw===null?fallback:JSON.parse(raw)}catch(e){return fallback}}
 const normalize=a=>Array.isArray(a)?[...new Set(a.filter(validTime))].sort():null;
 const legacyTime=read(LEGACY);
@@ -117,9 +139,10 @@ function notes(){
 }
 async function unlock(){
  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('unsupported');
- if(!context||context.state==='closed')context=new AC();
+ if(!context||context.state==='closed'){context=new AC();master=null;}
  if(context.state!=='running')await context.resume();
  if(context.state!=='running')throw Error('blocked');
+ ensureMaster();
 }
 function isPlaying(){return !!context&&context.currentTime<playingUntil}
 // Mellow piano / electronic chime blend: rounder fundamental with restrained string shimmer.
@@ -129,21 +152,27 @@ const PIANO=[
 ];
 function play(){
  if(!context||context.state!=='running'||isPlaying())return false;
- const start=context.currentTime+0.025;
+ const start=context.currentTime+0.025,out=ensureMaster();
  for(const note of notes()){
   const t=start+note.offset;
   // Dotted-half notes are articulated shorter, but the next beat stays in place.
-  const end=t+note.duration-(Math.abs(note.duration-3*Q)<1e-8?0.22:0);
+  const dotted=Math.abs(note.duration-3*Q)<1e-8;
+  const end=t+note.duration-(dotted?0.22:0);
   for(const [ratio,level,decay] of PIANO){
    const osc=context.createOscillator(),gain=context.createGain();
    osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
-   const attack=t+0.004,settle=t+0.065,release=end-0.10;
+   const attack=t+0.004,settle=t+0.065,release=end-(dotted?0.46:0.10);
    const body=level*0.82,tail=Math.max(0.00012,body*Math.exp(-(release-settle)/decay));
    gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,attack);
    gain.gain.exponentialRampToValueAtTime(body,settle);
    gain.gain.exponentialRampToValueAtTime(tail,release);
-   gain.gain.linearRampToValueAtTime(0,end);
-   osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
+   if(dotted){
+    // Smooth cosine-shaped tail, exactly zero by the original early note-off.
+    for(let i=1;i<=24;i++){
+     const f=i/24;gain.gain.linearRampToValueAtTime(i===24?0:tail*(1+Math.cos(Math.PI*f))/2,release+(end-release)*f);
+    }
+   }else gain.gain.linearRampToValueAtTime(0,end);
+   osc.connect(gain);gain.connect(out);osc.start(t);osc.stop(end);
    osc.onended=()=>{osc.disconnect();gain.disconnect()};
   }
  }
@@ -187,6 +216,7 @@ test.addEventListener('click',async()=>{
  finally{tick()}
 });
 window.addEventListener('storage',e=>{
+ if(e.key===VOLUME&&validVolume(e.newValue)){volume=Number(e.newValue);updateVolume()}
  if(e.key===KEY){const a=normalize(parsed(e.newValue,null));if(a){times=a;render();if(!times.length){armed=false;arm.textContent='自動再生を開始'}}}
  tick()
 });

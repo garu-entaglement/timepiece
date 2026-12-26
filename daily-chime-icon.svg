@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">School chime</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#243a50"/>
+      <stop offset="1" stop-color="#101b2a"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0.15" y1="0" x2=".9" y2="1">
+      <stop stop-color="#ffe3a0"/>
+      <stop offset=".55" stop-color="#f4ba49"/>
+      <stop offset="1" stop-color="#c48b26"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="15" y="15" width="482" height="482" rx="98" fill="none" stroke="#ffe3a0" stroke-opacity=".17" stroke-width="2"/>
+  <path d="M134 190 256 116 378 190" fill="none" stroke="#f9d47f" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M166 181h180" stroke="#f9d47f" stroke-opacity=".38" stroke-width="4" stroke-linecap="round"/>
+  <path d="M256 198v20" stroke="#f9d47f" stroke-width="15" stroke-linecap="round"/>
+  <path d="M178 277c0-38 31-69 78-69s78 31 78 69v24c0 24 12 45 32 61H146c20-16 32-37 32-61z" fill="url(#brass)"/>
+  <path d="M173 362h166" stroke="#ffe8b5" stroke-width="8" stroke-linecap="round"/>
+  <path d="M232 379h48c-4 15-13 23-24 23s-20-8-24-23z" fill="url(#brass)"/>
+  <path d="M153 243c-12 13-19 30-19 48m225-48c12 13 19 30 19 48M127 222c-19 20-30 44-30 69m288-69c19 20 30 44 30 69" fill="none" stroke="#f9d47f" stroke-width="9" stroke-linecap="round" opacity=".78"/>
+</svg>

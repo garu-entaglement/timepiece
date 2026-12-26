@@ -202,12 +202,12 @@ function play(mode='auto'){
   const t=start+note.offset;
   // Dotted-half notes are articulated shorter, but the next beat stays in place.
   const dotted=Math.abs(note.duration-3*Q)<1e-8;
-  // Non-dotted notes retain a quiet 140ms tail across the next note onset.
-  const end=t+note.duration+(dotted?-0.22:0.14);
+  // Non-dotted notes retain a quiet 240ms tail across the next note onset.
+  const end=t+note.duration+(dotted?-0.22:0.24);
   for(const [ratio,level,decay,destination] of voices){
    const osc=context.createOscillator(),gain=context.createGain();
    osc.type='sine';osc.frequency.setValueAtTime(note.freq*ratio,t);
-   const attack=t+0.004,settle=t+0.065,release=end-(dotted?0.46:0.38);
+   const attack=t+0.004,settle=t+0.065,release=end-(dotted?0.46:0.48);
    const body=level*0.82,tail=Math.max(0.00012,body*Math.exp(-(release-settle)/decay));
    gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,attack);
    gain.gain.exponentialRampToValueAtTime(body,settle);

@@ -47,9 +47,9 @@ button.secondary{width:100%;margin-top:9px}
 <div id="schedule" aria-labelledby="scheduleLabel"></div>
 <button id="add" class="secondary" type="button">＋ 時刻を追加</button>
 <div class="volume-control"><div class="volume-head"><label for="volume">音量</label><output id="volumeValue" for="volume">100%</output></div><input id="volume" type="range" min="0" max="150" step="5" value="100" aria-label="チャイムの音量"></div>
-<div class="volume-control"><div class="volume-head"><label for="bass">低音を混ぜる（1オクターブ下）</label><output id="bassValue" for="bass">0%</output></div><input id="bass" type="range" min="0" max="30" step="5" value="0" aria-label="1オクターブ下の音の混合量"></div>
-<div class="volume-control"><div class="volume-head"><label for="treble">高音を混ぜる（1オクターブ上）</label><output id="trebleValue" for="treble">0%</output></div><input id="treble" type="range" min="0" max="30" step="5" value="0" aria-label="1オクターブ上の音の混合量"></div>
-<div class="presets" aria-label="音色の比較"><button type="button" id="preset0" aria-pressed="false">元の音</button><button type="button" id="presetLow" aria-pressed="false">低音のみ</button><button type="button" id="presetHigh" aria-pressed="false">高音のみ</button><button type="button" id="presetBoth" aria-pressed="false">両方</button></div>
+<div class="volume-control"><div class="volume-head"><label for="bass">低音を混ぜる（1オクターブ下）</label><output id="bassValue" for="bass">5%</output></div><input id="bass" type="range" min="0" max="30" step="5" value="5" aria-label="1オクターブ下の音の混合量"></div>
+<div class="volume-control"><div class="volume-head"><label for="treble">高音を混ぜる（1オクターブ上）</label><output id="trebleValue" for="treble">20%</output></div><input id="treble" type="range" min="0" max="30" step="5" value="20" aria-label="1オクターブ上の音の混合量"></div>
+<div class="presets" aria-label="音色の比較"><button type="button" id="preset0" aria-pressed="false">元の音</button><button type="button" id="presetLow" aria-pressed="false">低音のみ</button><button type="button" id="presetHigh" aria-pressed="false">高音のみ</button><button type="button" id="presetBoth" aria-pressed="false">完成版（上下）</button></div>
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
@@ -59,7 +59,7 @@ button.secondary{width:100%;margin-top:9px}
 'use strict';
 const $=id=>document.getElementById(id);
 const LEGACY='daily-chime-v1', KEY=LEGACY+'-times', LAST=LEGACY+'-fired';
-const VOLUME=LEGACY+'-volume', BASS=LEGACY+'-bass', TREBLE=LEGACY+'-treble';
+const VOLUME=LEGACY+'-volume', BASS=LEGACY+'-bass', TREBLE=LEGACY+'-treble', FINAL_MIX=LEGACY+'-final-mix-v1';
 const Q=60/100;
 const SCORE=Object.freeze([[69,2],[65,2],[60,1],[67,3],[67,2],[60,2],[69,1],[65,3]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
@@ -83,7 +83,9 @@ volumeInput.addEventListener('input',()=>{if(validVolume(volumeInput.value)){vol
 updateVolume();
 const bassInput=$('bass'),bassValue=$('bassValue');
 const validBass=v=>v!==null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=30;
-let bass=validBass(read(BASS))?Number(read(BASS)):0;
+// Apply the chosen final sound once, preserving schedules and master volume.
+if(read(FINAL_MIX)!=='1'){write(BASS,'5');write(TREBLE,'20');write(FINAL_MIX,'1')}
+let bass=validBass(read(BASS))?Number(read(BASS)):5;
 function updateBass(){
  bassInput.value=String(bass);bassValue.textContent=bass+'%';
  if(bassMaster&&context&&context.state!=='closed'){
@@ -93,14 +95,14 @@ function updateBass(){
 bassInput.addEventListener('input',()=>{if(validBass(bassInput.value)){bass=Number(bassInput.value);write(BASS,String(bass));updateBass();renderPresets()}});
 updateBass();
 const trebleInput=$('treble'),trebleValue=$('trebleValue');
-let treble=validBass(read(TREBLE))?Number(read(TREBLE)):0;
+let treble=validBass(read(TREBLE))?Number(read(TREBLE)):20;
 function updateTreble(){
  trebleInput.value=String(treble);trebleValue.textContent=treble+'%';
  if(trebleMaster&&context&&context.state!=='closed'){
   const t=context.currentTime;trebleMaster.gain.cancelScheduledValues(t);trebleMaster.gain.setTargetAtTime(treble/100,t,0.018);
  }
 }
-const PRESETS=[['preset0',0,0],['presetLow',15,0],['presetHigh',0,10],['presetBoth',15,10]];
+const PRESETS=[['preset0',0,0],['presetLow',5,0],['presetHigh',0,20],['presetBoth',5,20]];
 function renderPresets(){for(const [id,l,u] of PRESETS)$(id).setAttribute('aria-pressed',String(bass===l&&treble===u))}
 trebleInput.addEventListener('input',()=>{if(validBass(trebleInput.value)){treble=Number(trebleInput.value);write(TREBLE,String(treble));updateTreble();renderPresets()}});
 for(const [id,l,u] of PRESETS)$(id).addEventListener('click',()=>{

@@ -53,7 +53,7 @@ button.secondary{width:100%;margin-top:9px}
 <button id="arm" class="primary" type="button">自動再生を開始</button>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">指定の8音を2回だけ鳴らします（BPM 100、ピアノと電子チャイムの中間の音、約20.6秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+<p class="note">指定の8音を2回だけ鳴らします（BPM 100、ピアノと電子チャイムの中間の音、約21.2秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
 </main>
 <script>
 'use strict';
@@ -61,7 +61,7 @@ const $=id=>document.getElementById(id);
 const LEGACY='daily-chime-v1', KEY=LEGACY+'-times', LAST=LEGACY+'-fired';
 const VOLUME=LEGACY+'-volume', BASS=LEGACY+'-bass', TREBLE=LEGACY+'-treble', FINAL_MIX=LEGACY+'-final-mix-v1';
 const Q=60/100;
-const TAIL=Q,ROUND_GAP=0.75;
+const TAIL=2*Q,ROUND_GAP=0.75;
 const SCORE=Object.freeze([[69,2],[65,2],[60,1],[67,3],[67,2],[60,2],[69,1],[65,3]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -206,7 +206,7 @@ function play(mode='auto'){
   const t=start+note.offset;
   // Dotted-half notes start their soft release earlier, but ring across the next beat.
   const dotted=Math.abs(note.duration-3*Q)<1e-8;
-  // Every note rings for one additional quarter-note beat (including dotted notes).
+  // Every note rings for one additional half-note duration (including dotted notes).
   const end=t+note.duration+TAIL;
   for(const [ratio,level,decay,destination] of voices){
    const osc=context.createOscillator(),gain=context.createGain();

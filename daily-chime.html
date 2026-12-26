@@ -66,6 +66,7 @@ const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
 let context=null,master=null,bassMaster=null,trebleMaster=null,armed=false,playingUntil=0,checking=false,storageOK=true,memoryFired={};
+let playbackMode=null,startingPreview=false;const activeVoices=new Set();
 const arm=$('arm'),test=$('test'),status=$('status'),list=$('schedule');
 function read(k){try{return localStorage.getItem(k)}catch(e){storageOK=false;return null}}
 function write(k,v){try{localStorage.setItem(k,v)}catch(e){storageOK=false}}
@@ -190,8 +191,9 @@ const PIANO=[
  [1,0.131,2.8],[1.000425,0.030,2.5],[2.001,0.031,0.95],
  [3.004,0.013,0.56],[4.009,0.005,0.24],[5.017,0.0025,0.14]
 ];
-function play(){
+function play(mode='auto'){
  if(!context||context.state!=='running'||isPlaying())return false;
+ playbackMode=mode;
  const start=context.currentTime+0.025,out=ensureMaster(),low=ensureBass(),high=ensureTreble();
  const voices=[...PIANO.map(v=>[...v,out]),[0.5,0.131,2.8,low],[1,0.031,0.95,low],[1.5,0.013,0.56,low],[2,0.131,2.8,high],[4,0.024,0.95,high],[6,0.008,0.56,high]];
  for(const note of notes()){
@@ -214,14 +216,31 @@ function play(){
     }
    }else gain.gain.linearRampToValueAtTime(0,end);
    osc.connect(gain);gain.connect(destination);osc.start(t);osc.stop(end);
-   osc.onended=()=>{osc.disconnect();gain.disconnect()};
+   const voice={osc,gain,end};activeVoices.add(voice);
+   osc.onended=()=>{activeVoices.delete(voice);osc.disconnect();gain.disconnect()};
   }
  }
  playingUntil=start+SCORE.reduce((a,n)=>a+n[1],0)*Q*2;
  return true;
 }
+function stopPreview(){
+ if(playbackMode!=='preview'||!isPlaying())return false;
+ const now=context.currentTime,stop=now+0.025;
+ for(const v of activeVoices){
+  if(v.end<=now)continue;
+  try{
+   const p=v.gain.gain;
+   if(typeof p.cancelAndHoldAtTime==='function')p.cancelAndHoldAtTime(now);
+   else p.cancelScheduledValues(now);
+   p.setTargetAtTime(0,now,0.004);
+   v.osc.stop(Math.min(v.end,stop));
+  }catch(e){try{v.osc.stop(now)}catch(_){}}
+ }
+ playbackMode=null;playingUntil=context.state==='running'?stop:now;
+ setStatus('試聴を停止しました。');tick();setTimeout(tick,40);return true;
+}
 async function tryAlarm(){
- if(checking||!armed||!context||context.state!=='running'||isPlaying()||!times.some(t=>due(new Date(),t)))return;
+ if(checking||startingPreview||!armed||!context||context.state!=='running'||isPlaying()||!times.some(t=>due(new Date(),t)))return;
  checking=true;
  try{
   const run=()=>{
@@ -238,7 +257,9 @@ function tick(){
  $('clock').textContent=[now.getHours(),now.getMinutes(),now.getSeconds()].map(pad).join(':');
  const next=upcoming(now,times);
  $('next').textContent=!times.length?'時刻を追加してください':!armed?'未開始':next?'次回：'+(dateKey(next)===dateKey(now)?'今日':'明日')+' '+pad(next.getHours())+':'+pad(next.getMinutes()):'時刻を設定してください';
- test.disabled=isPlaying();
+ const preview=playbackMode==='preview'&&isPlaying();
+ test.textContent=preview?'試聴を停止':'試しに鳴らす（2回）';
+ test.disabled=startingPreview||(isPlaying()&&!preview);
  if(armed&&context&&context.state!=='running')setStatus('音声が停止しています。停止ボタンを押し、再び開始してください。');
  void tryAlarm();
 }
@@ -251,10 +272,12 @@ arm.addEventListener('click',async()=>{
  finally{arm.disabled=false;tick()}
 });
 test.addEventListener('click',async()=>{
- test.disabled=true;
- try{await unlock();if(play())setStatus('チャイムを2回再生しています。')}
+ if(stopPreview())return;
+ if(startingPreview||isPlaying())return;
+ startingPreview=true;test.disabled=true;
+ try{await unlock();if(play('preview'))setStatus('チャイムを2回再生しています。')}
  catch(e){setStatus('音声を再生できませんでした。')}
- finally{tick()}
+ finally{startingPreview=false;tick()}
 });
 window.addEventListener('storage',e=>{
  if(e.key===VOLUME&&validVolume(e.newValue)){volume=Number(e.newValue);updateVolume()}

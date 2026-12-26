@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101719">
+<title>DAILY CHIME | 定時チャイム</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101719;--panel:#192326;--text:#eef4f0;--muted:#a4b5b1;--accent:#9bdccb;--gold:#e7bf87;--line:#ffffff22}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:radial-gradient(ellipse at 50% 0%,#203033,var(--bg) 72%);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:min(100%,460px);border:1px solid var(--line);background:var(--panel);border-radius:24px;padding:clamp(22px,5vw,36px);box-shadow:0 20px 80px #0005}
+.eyebrow{font:500 11px system-ui;letter-spacing:.23em;color:var(--accent);margin:0 0 10px}
+h1{font-size:26px;font-weight:600;margin:0}
+.clock{font:400 clamp(34px,10vw,48px) ui-monospace,monospace;letter-spacing:.04em;text-align:center;margin:28px 0 4px;color:var(--text);font-variant-numeric:tabular-nums}
+.next{text-align:center;min-height:24px;font-size:14px;color:var(--gold);margin-bottom:22px}
+label{display:block;font-size:14px;color:var(--muted);margin-bottom:8px}
+input,button{font:inherit;border-radius:10px;color:var(--text);border:1px solid var(--line);background:#10191c}
+input{width:100%;padding:13px;font:22px ui-monospace,monospace;text-align:center}
+button{padding:12px 14px;cursor:pointer;min-height:44px;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.primary{background:var(--accent);color:#101719;font-weight:700;border:0;width:100%;margin-top:14px}
+button.secondary{width:100%;margin-top:9px}
+.status{margin:18px 0 0;min-height:24px;color:var(--accent);font-size:14px;line-height:1.6}
+.note{color:var(--muted);font-size:12px;line-height:1.8;border-top:1px solid var(--line);padding-top:15px;margin:15px 0 0}
+</style>
+</head>
+<body>
+<main>
+<p class="eyebrow">DAILY CHIME</p><h1>定時チャイム</h1>
+<div class="clock" id="clock" aria-label="現在時刻">--:--:--</div>
+<div class="next" id="next">時刻を設定してください</div>
+<label for="time">毎日鳴らす時刻（端末の現地時刻）</label>
+<input id="time" type="time" step="60" value="07:00" required>
+<button id="arm" class="primary" type="button">自動再生を開始</button>
+<button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
+<p id="status" role="status" class="status">待機中</p>
+<p class="note">指定の8音を2回だけ鳴らします（四分音符＝0.5秒、約8秒）。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const KEY='daily-chime-v1', LAST=KEY+'-last';
+const Q=0.5; // 120 BPM; duration in quarter-note beats.
+const SCORE=Object.freeze([[69,1],[65,1],[60,0.5],[67,1.5],[67,1],[60,1],[69,0.5],[65,1.5]].map(Object.freeze));
+const pad=n=>String(n).padStart(2,'0');
+const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
+let context=null,armed=false,playingUntil=0,checking=false,memoryLast='',storageOK=true;
+function read(k){try{return localStorage.getItem(k)}catch(e){storageOK=false;return null}}
+function write(k,v){try{localStorage.setItem(k,v)}catch(e){storageOK=false}}
+const time=$('time'),arm=$('arm'),test=$('test'),status=$('status');
+const saved=read(KEY);if(validTime(saved))time.value=saved;
+function setStatus(message){status.textContent=message+(storageOK?'':'（ブラウザーの保存は利用できません）')}
+function lastPlayed(){return read(LAST)||memoryLast}
+function markPlayed(key){memoryLast=key;write(LAST,key)}
+function targetFor(now,t){if(!validTime(t))return null;const [h,m]=t.split(':').map(Number);const d=new Date(now);d.setHours(h,m,0,0);return d}
+function due(now,t,last){const target=targetFor(now,t);return !!target&&dateKey(now)!==last&&now-target>=0&&now-target<60000}
+function future(now,t,last){const d=targetFor(now,t);if(!d)return null;if(now-d>=60000||dateKey(now)===last)d.setDate(d.getDate()+1);return d}
+function notes(){
+ let offset=0;const out=[];
+ for(let round=0;round<2;round++)for(const [midi,beats] of SCORE){out.push({freq:440*Math.pow(2,(midi-69)/12),offset,duration:beats*Q});offset+=beats*Q}
+ return out;
+}
+async function unlock(){
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('unsupported');
+ if(!context||context.state==='closed')context=new AC();
+ if(context.state!=='running')await context.resume();
+ if(context.state!=='running')throw Error('blocked');
+}
+function isPlaying(){return !!context&&context.currentTime<playingUntil}
+function play(){
+ if(!context||context.state!=='running'||isPlaying())return false;
+ const start=context.currentTime+0.025;
+ for(const note of notes()){
+  const t=start+note.offset,end=t+note.duration;
+  const osc=context.createOscillator(),gain=context.createGain();
+  osc.type='sine';osc.frequency.setValueAtTime(note.freq,t);
+  gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(0.15,t+0.008);
+  gain.gain.setValueAtTime(0.15,end-0.025);gain.gain.linearRampToValueAtTime(0,end);
+  osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(end);
+  osc.onended=()=>{osc.disconnect();gain.disconnect()};
+ }
+ playingUntil=start+SCORE.reduce((a,n)=>a+n[1],0)*Q*2;
+ return true;
+}
+async function tryAlarm(){
+ if(checking||!armed||!context||context.state!=='running'||isPlaying()||!due(new Date(),time.value,lastPlayed()))return;
+ checking=true;
+ try{
+  const run=()=>{
+   const now=new Date();
+   if(armed&&due(now,time.value,lastPlayed())&&play()){
+    markPlayed(dateKey(now));setStatus('定時チャイムを再生しました。次回は翌日です。');
+   }
+  };
+  if(navigator.locks&&navigator.locks.request)await navigator.locks.request(KEY,{ifAvailable:true},lock=>{if(lock)run()});
+  else run();
+ }catch(e){setStatus('自動再生できませんでした。もう一度開始してください。');armed=false;arm.textContent='自動再生を開始'}
+ finally{checking=false}
+}
+function tick(){
+ const now=new Date();
+ $('clock').textContent=[now.getHours(),now.getMinutes(),now.getSeconds()].map(pad).join(':');
+ const next=future(now,time.value,lastPlayed());
+ $('next').textContent=!armed?'未開始':next?'次回：'+(dateKey(next)===dateKey(now)?'今日':'明日')+' '+pad(next.getHours())+':'+pad(next.getMinutes()):'時刻を設定してください';
+ test.disabled=isPlaying();
+ if(armed&&context&&context.state!=='running')setStatus('音声が停止しています。停止ボタンを押し、再び開始してください。');
+ void tryAlarm();
+}
+time.addEventListener('change',()=>{if(validTime(time.value)){write(KEY,time.value);setStatus(armed?'時刻を変更しました。':'時刻を保存しました。')}tick()});
+arm.addEventListener('click',async()=>{
+ if(armed){armed=false;arm.textContent='自動再生を開始';setStatus('自動再生を停止しました。');tick();return}
+ if(!validTime(time.value)){setStatus('時刻を入力してください。');return}
+ arm.disabled=true;
+ try{await unlock();write(KEY,time.value);armed=true;arm.textContent='自動再生を停止';setStatus('自動再生を開始しました。ページを開いたままにしてください。')}
+ catch(e){setStatus('音声を有効にできません。このブラウザーの音声設定を確認してください。')}
+ finally{arm.disabled=false;tick()}
+});
+test.addEventListener('click',async()=>{
+ test.disabled=true;
+ try{await unlock();if(play())setStatus('チャイムを2回再生しています。')}
+ catch(e){setStatus('音声を再生できませんでした。')}
+ finally{tick()}
+});
+window.addEventListener('storage',e=>{if(e.key===KEY&&validTime(e.newValue))time.value=e.newValue;tick()});
+document.addEventListener('visibilitychange',tick);
+window.addEventListener('pageshow',tick);
+setInterval(tick,500);tick();
+</script>
+</body></html>

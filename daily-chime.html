@@ -45,27 +45,33 @@ button.secondary{width:100%;margin-top:9px}
 <div id="schedule" aria-labelledby="scheduleLabel"></div>
 <button id="add" class="secondary" type="button">＋ 時刻を追加</button>
 <div class="volume-control"><div class="volume-head"><label for="volume">音量</label><output id="volumeValue" for="volume">100%</output></div><input id="volume" type="range" min="0" max="150" step="5" value="100" aria-label="チャイムの音量"></div>
-<button id="arm" class="primary" type="button">自動再生を開始</button>
+<button id="arm" class="primary" type="button">自動再生を一時停止</button>
+<button id="audioEnable" class="secondary" type="button" hidden>音声を許可する</button>
+<p id="audioState" class="status" role="status" hidden></p>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">チャイムを2回鳴らします。設定はこのブラウザーに保存されます。毎日の自動再生にはページを開いたまま、端末のスリープを避けてください。ページを開き直した場合は再び「自動再生を開始」を押してください。ブラウザーが停止・消音されている間は鳴らないことがあります。</p>
+<p class="note">チャイムを2回鳴らします。時刻・音量・自動再生の状態は保存され、ページを開き直しても自動で復帰します。音声の許可が必要な場合だけページを押してください。定時に鳴らすにはページを開いたまま、ブラウザーのスリープ対象から除外し、端末のスリープ・消音を避けてください。ブラウザーや端末が停止中は鳴らせません。短い遅延は2分未満まで補います。</p>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const LEGACY='daily-chime-v1', KEY=LEGACY+'-times', LAST=LEGACY+'-fired';
-const VOLUME=LEGACY+'-volume';
+const VOLUME=LEGACY+'-volume', ENABLED=LEGACY+'-enabled';
+const GRACE=120000, RECOVERY_INTERVAL=15000;
 const Q=60/100;
 const TAIL=2*Q,ROUND_GAP=0.75;
 const SCORE=Object.freeze([[69,2],[65,2],[60,1],[67,3],[67,2],[60,2],[69,1],[65,3]].map(Object.freeze));
 const pad=n=>String(n).padStart(2,'0');
 const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
-let context=null,master=null,armed=false,playingUntil=0,checking=false,storageOK=true,memoryFired={};
+let context=null,master=null,armed=true,playingUntil=0,checking=false,storageOK=true,memoryFired={};
+let recoveryPending=null,lastRecovery=-Infinity;
 let playbackMode=null,startingPreview=false;const activeVoices=new Set();
-const arm=$('arm'),test=$('test'),status=$('status'),list=$('schedule');
+const arm=$('arm'),test=$('test'),status=$('status'),list=$('schedule'),audioEnable=$('audioEnable'),audioState=$('audioState');
 function read(k){try{return localStorage.getItem(k)}catch(e){storageOK=false;return null}}
 function write(k,v){try{localStorage.setItem(k,v)}catch(e){storageOK=false}}
+armed=read(ENABLED)!=='0';
+function setArmed(value){armed=value;write(ENABLED,value?'1':'0');}
 const volumeInput=$('volume'),volumeValue=$('volumeValue');
 const validVolume=v=>v!==null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=150;
 let volume=validVolume(read(VOLUME))?Number(read(VOLUME)):100;
@@ -102,9 +108,14 @@ function markPlayed(d,t){
  memoryFired=m;write(LAST,JSON.stringify(m));
 }
 function targetFor(now,t){if(!validTime(t))return null;const [h,m]=t.split(':').map(Number);const d=new Date(now);d.setHours(h,m,0,0);return d}
-function due(now,t){const target=targetFor(now,t);return !!target&&!hasFired(dateKey(now),t)&&now-target>=0&&now-target<60000}
+function dueSlot(now,t){
+ const target=targetFor(now,t);if(!target)return null;
+ if(target>now)target.setDate(target.getDate()-1);
+ return now-target>=0&&now-target<GRACE&&!hasFired(dateKey(target),t)?{time:t,target,day:dateKey(target)}:null;
+}
+function dueSlots(now){return times.map(t=>dueSlot(now,t)).filter(Boolean).sort((a,b)=>a.target-b.target)}
 function upcoming(now,arr){
- const candidates=arr.map(t=>{const d=targetFor(now,t);if(!d)return null;if(now-d>=60000||hasFired(dateKey(now),t))d.setDate(d.getDate()+1);return d}).filter(Boolean).sort((a,b)=>a-b);
+ const candidates=arr.map(t=>{const pending=dueSlot(now,t);if(pending)return pending.target;const d=targetFor(now,t);if(!d)return null;if(d<=now||hasFired(dateKey(d),t))d.setDate(d.getDate()+1);return d}).filter(Boolean).sort((a,b)=>a-b);
  return candidates[0]??null;
 }
 function render(){
@@ -120,7 +131,6 @@ function render(){
   const remove=document.createElement('button');remove.type='button';remove.textContent='削除';remove.setAttribute('aria-label',t+' を削除');
   remove.addEventListener('click',()=>{
    times=times.filter(x=>x!==t);persist();render();
-   if(!times.length){armed=false;arm.textContent='自動再生を開始'}
    setStatus('時刻を削除しました。');tick();
   });
   row.append(input,remove);list.append(row);
@@ -143,11 +153,35 @@ function notes(){
  }
  return out;
 }
-async function unlock(){
+function ensureContext(){
  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('unsupported');
- if(!context||context.state==='closed'){context=new AC();master=null;}
- if(context.state!=='running')await context.resume();
- if(context.state!=='running')throw Error('blocked');
+ if(!context||context.state==='closed'){
+  const c=new AC();context=c;master=null;playingUntil=0;playbackMode=null;activeVoices.clear();recoveryPending=null;lastRecovery=-Infinity;
+  c.addEventListener('statechange',()=>{if(context!==c)return;if(c.state==='running'){recoveryPending=null;ensureMaster()}tick()});
+ }
+ return context;
+}
+// A browser can leave resume() pending until a real user activation. Never let that promise block the scheduler or accumulate on each tick.
+function recoverAudio(force=false,gesture=false){
+ if(!armed||!times.length)return;
+ const elapsed=Date.now()-lastRecovery;
+ if(!force&&elapsed>=0&&elapsed<RECOVERY_INTERVAL)return;
+ if(recoveryPending&&context?.state!=='closed'&&!gesture)return;
+ lastRecovery=Date.now();
+ try{
+  const c=ensureContext();
+  if(c.state==='running'){ensureMaster();return}
+  if(recoveryPending&&!gesture)return;
+  const attempt={c};recoveryPending=attempt;
+  Promise.resolve(c.resume()).then(()=>{if(recoveryPending===attempt)recoveryPending=null;if(context===c&&c.state==='running'){ensureMaster();tick()}},()=>{if(recoveryPending===attempt)recoveryPending=null;});
+ }catch(e){recoveryPending=null;}
+}
+async function unlock(){
+ const c=ensureContext();
+ if(c.state!=='running'){
+  let timer;try{await Promise.race([c.resume(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('blocked')),2000)})])}finally{clearTimeout(timer)}
+ }
+ if(context!==c||c.state!=='running')throw Error('blocked');
  ensureMaster();
 }
 function isPlaying(){return !!context&&context.currentTime<playingUntil}
@@ -206,37 +240,43 @@ function stopPreview(){
  setStatus('試聴を停止しました。');tick();setTimeout(tick,40);return true;
 }
 async function tryAlarm(){
- if(checking||startingPreview||!armed||!context||context.state!=='running'||isPlaying()||!times.some(t=>due(new Date(),t)))return;
+ if(checking||startingPreview||!armed||!context||context.state!=='running'||isPlaying()||!dueSlots(new Date()).length)return;
  checking=true;
  try{
   const run=()=>{
-   const now=new Date();const t=times.find(x=>due(now,x));
-   if(armed&&t&&play()){markPlayed(dateKey(now),t);setStatus(t+' の定時チャイムを再生しました。')}
+   const now=new Date(),slot=dueSlots(now)[0];
+   if(armed&&read(ENABLED)!=='0'&&slot&&play()){markPlayed(slot.day,slot.time);setStatus(slot.time+' の定時チャイムを再生しました。')}
   };
   if(navigator.locks&&navigator.locks.request)await navigator.locks.request(KEY,{ifAvailable:true},lock=>{if(lock)run()});
   else run();
- }catch(e){setStatus('自動再生できませんでした。もう一度開始してください。');armed=false;arm.textContent='自動再生を開始'}
+ }catch(e){setStatus('音声再生が中断されました。自動で再試行します。');}
  finally{checking=false}
 }
 function tick(){
  const now=new Date();
  $('clock').textContent=[now.getHours(),now.getMinutes(),now.getSeconds()].map(pad).join(':');
  const next=upcoming(now,times);
- $('next').textContent=!times.length?'時刻を追加してください':!armed?'未開始':next?'次回：'+(dateKey(next)===dateKey(now)?'今日':'明日')+' '+pad(next.getHours())+':'+pad(next.getMinutes()):'時刻を設定してください';
+ const waiting=armed&&times.length>0;
+ const ready=!!context&&context.state==='running';
+ $('next').textContent=!times.length?'時刻を追加してください':!armed?'一時停止中':next?'次回：'+(dateKey(next)===dateKey(now)?'今日':next>now?'明日':'前日分（遅延）')+' '+pad(next.getHours())+':'+pad(next.getMinutes()):'時刻を設定してください';
+ arm.textContent=armed?'自動再生を一時停止':'自動再生を再開';
+ audioEnable.hidden=!waiting||ready;
+ audioState.hidden=!waiting||ready;
+ audioState.textContent='自動再生は有効です。音声を再開しています。ブラウザーに止められた場合は、一度だけ音声を許可してください。';
+ if(waiting&&!ready)recoverAudio();
  const preview=playbackMode==='preview'&&isPlaying();
  test.textContent=preview?'試聴を停止':'試しに鳴らす（2回）';
  test.disabled=startingPreview||(isPlaying()&&!preview);
- if(armed&&context&&context.state!=='running')setStatus('音声が停止しています。停止ボタンを押し、再び開始してください。');
  void tryAlarm();
 }
-arm.addEventListener('click',async()=>{
- if(armed){armed=false;arm.textContent='自動再生を開始';setStatus('自動再生を停止しました。');tick();return}
- if(!times.length){setStatus('時刻を追加してください。');return}
- arm.disabled=true;
- try{await unlock();persist();armed=true;arm.textContent='自動再生を停止';setStatus('自動再生を開始しました。ページを開いたままにしてください。')}
- catch(e){setStatus('音声を有効にできません。このブラウザーの音声設定を確認してください。')}
- finally{arm.disabled=false;tick()}
+arm.addEventListener('click',()=>{
+ if(armed){setArmed(false);setStatus('自動再生を一時停止しました。');tick();return}
+ setArmed(true);persist();setStatus('自動再生を再開しました。');recoverAudio(true,true);tick();
 });
+audioEnable.addEventListener('click',()=>{recoverAudio(true,true);tick()});
+// Normal interaction also grants audio permission without starting the schedule a second time.
+document.addEventListener('click',e=>{if(e.target.closest?.('#arm,#test,#audioEnable'))return;if(e.isTrusted&&armed&&(!context||context.state!=='running'))recoverAudio(true,true)},true);
+document.addEventListener('keydown',e=>{if(e.isTrusted&&e.key!=='Escape'&&armed&&(!context||context.state!=='running'))recoverAudio(true,true)},true);
 test.addEventListener('click',async()=>{
  if(stopPreview())return;
  if(startingPreview||isPlaying())return;
@@ -247,11 +287,15 @@ test.addEventListener('click',async()=>{
 });
 window.addEventListener('storage',e=>{
  if(e.key===VOLUME&&validVolume(e.newValue)){volume=Number(e.newValue);updateVolume()}
- if(e.key===KEY){const a=normalize(parsed(e.newValue,null));if(a){times=a;render();if(!times.length){armed=false;arm.textContent='自動再生を開始'}}}
+ if(e.key===KEY){const a=normalize(parsed(e.newValue,null));if(a){times=a;render()}}
+ if(e.key===ENABLED){armed=e.newValue!=='0';if(armed)recoverAudio(true);}
  tick()
 });
-document.addEventListener('visibilitychange',tick);
-window.addEventListener('pageshow',tick);
-render();setInterval(tick,500);tick();
+function resumePage(){if(armed)recoverAudio(true);tick()}
+document.addEventListener('visibilitychange',resumePage);
+document.addEventListener('resume',resumePage);
+window.addEventListener('pageshow',resumePage);
+window.addEventListener('focus',resumePage);
+render();setInterval(tick,500);resumePage();
 </script>
 </body></html>

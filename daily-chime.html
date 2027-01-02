@@ -48,8 +48,9 @@ button.secondary{width:100%;margin-top:9px}
 <button id="audioEnable" class="secondary" type="button" hidden>音声を許可する</button>
 <p id="audioState" class="status" role="status" hidden></p>
 <button id="test" class="secondary" type="button">試しに鳴らす（2回）</button>
+<button id="testNight" class="secondary" type="button">23:30のチャイムを試聴（アナウンス付き）</button>
 <p id="status" role="status" class="status">待機中</p>
-<p class="note">時刻を登録するだけで、毎日チャイムを2回鳴らします。開始・停止の操作は不要です。停止したい時刻は削除してください。時刻・音量は保存されます。ブラウザーが音声の許可を求める場合だけ「音声を許可する」を押してください。ページを開いたままブラウザーのスリープ対象から除外し、端末のスリープ・消音を避けてください。短い遅延は2分未満まで補います。</p>
+<p class="note">時刻を登録するだけで、毎日チャイムを2回鳴らします。開始・停止の操作は不要です。停止したい時刻は削除してください。23:30のチャイムだけ、2回の演奏が終わってから日本語のアナウンスが流れます。時刻・音量は保存されます。ブラウザーが音声の許可を求める場合だけ「音声を許可する」を押してください。ページを開いたままブラウザーのスリープ対象から除外し、端末のスリープ・消音を避けてください。短い遅延は2分未満まで補います。</p>
 </main>
 <script>
 'use strict';
@@ -66,6 +67,9 @@ const validTime=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
 let context=null,master=null,playingUntil=0,checking=false,storageOK=true,memoryFired={};
 let recoveryPending=null,lastRecovery=-Infinity;
 let playbackMode=null,startingPreview=false;const activeVoices=new Set();
+const NIGHT_TIME='23:30', NIGHT_TEXT='11時半になりました。もうそろそろ寝る時間です。お家に帰りましょう。';
+let announcement=null,previewNight=false;
+const testNight=$('testNight');
 const test=$('test'),status=$('status'),list=$('schedule'),audioEnable=$('audioEnable'),audioState=$('audioState');
 function read(k){try{return localStorage.getItem(k)}catch(e){storageOK=false;return null}}
 function write(k,v){try{localStorage.setItem(k,v)}catch(e){storageOK=false}}
@@ -153,7 +157,7 @@ function notes(){
 function ensureContext(){
  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('unsupported');
  if(!context||context.state==='closed'){
-  const c=new AC();context=c;master=null;playingUntil=0;playbackMode=null;activeVoices.clear();recoveryPending=null;lastRecovery=-Infinity;
+  const c=new AC();clearAnnouncement(true);context=c;master=null;playingUntil=0;playbackMode=null;activeVoices.clear();recoveryPending=null;lastRecovery=-Infinity;
   c.addEventListener('statechange',()=>{if(context!==c)return;if(c.state==='running'){recoveryPending=null;ensureMaster()}tick()});
  }
  return context;
@@ -181,13 +185,42 @@ async function unlock(){
  if(context!==c||c.state!=='running')throw Error('blocked');
  ensureMaster();
 }
-function isPlaying(){return !!context&&context.currentTime<playingUntil}
+function isPlaying(){return !!announcement||(!!context&&context.currentTime<playingUntil)}
+function clearAnnouncement(cancel=false){
+ const a=announcement;announcement=null;
+ if(!a)return;
+ if(a.timeout)clearTimeout(a.timeout);
+ if(cancel&&a.started){try{window.speechSynthesis?.cancel()}catch(e){}}
+}
+function finishAnnouncement(a,error=false){
+ if(announcement!==a)return;
+ clearAnnouncement(error);
+ if(error)setStatus('アナウンスを再生できませんでした。端末の日本語音声とブラウザーの音声許可を確認してください。');
+ else setStatus(a.preview?'23:30の試聴が終わりました。':'23:30 の定時チャイムとアナウンスを再生しました。');
+}
+function speakWhenReady(){
+ const a=announcement;
+ if(!a||a.started||!context||context.state!=='running'||context.currentTime<a.at)return;
+ a.started=true;
+ try{
+  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance)throw Error('unsupported');
+  if(volume===0){finishAnnouncement(a);return}
+  const speech=window.speechSynthesis,utterance=new SpeechSynthesisUtterance(NIGHT_TEXT);
+  utterance.lang='ja-JP';utterance.rate=0.9;utterance.pitch=1;utterance.volume=Math.min(1,volume/100);
+  const voices=speech.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
+  const voice=voices.find(v=>v.localService)||voices[0];if(voice)utterance.voice=voice;
+  a.utterance=utterance;
+  utterance.onend=()=>finishAnnouncement(a);utterance.onerror=()=>finishAnnouncement(a,true);
+  a.timeout=setTimeout(()=>finishAnnouncement(a,true),30000);
+  speech.speak(utterance);
+ }catch(e){finishAnnouncement(a,true)}
+}
 // Mellow piano / electronic chime blend: rounder fundamental with restrained string shimmer.
 const PIANO=[
  [1,0.131,2.8],[1.000425,0.030,2.5],[2.001,0.031,0.95],
  [3.004,0.013,0.56],[4.009,0.005,0.24],[5.017,0.0025,0.14]
 ];
-function play(mode='auto'){
+function play(mode='auto',night=false){
  if(!context||context.state!=='running'||isPlaying())return false;
  playbackMode=mode;
  const start=context.currentTime+0.025,out=ensureMaster();
@@ -218,10 +251,12 @@ function play(mode='auto'){
   }
  }
  playingUntil=start+SCORE.reduce((a,n)=>a+n[1],0)*Q*2+ROUND_GAP+TAIL;
+ if(night)announcement={at:playingUntil+0.2,preview:mode==='preview',started:false};
  return true;
 }
 function stopPreview(){
  if(playbackMode!=='preview'||!isPlaying())return false;
+ clearAnnouncement(true);
  const now=context.currentTime,stop=now+0.025;
  for(const v of activeVoices){
   if(v.end<=now)continue;
@@ -242,7 +277,7 @@ async function tryAlarm(){
  try{
   const run=()=>{
    const now=new Date(),slot=dueSlots(now)[0];
-   if(slot&&play()){markPlayed(slot.day,slot.time);setStatus(slot.time+' の定時チャイムを再生しました。')}
+   if(slot&&play('auto',slot.time===NIGHT_TIME)){markPlayed(slot.day,slot.time);setStatus(slot.time+' の定時チャイムを再生しました。')}
   };
   if(navigator.locks&&navigator.locks.request)await navigator.locks.request(KEY,{ifAvailable:true},lock=>{if(lock)run()});
   else run();
@@ -260,23 +295,28 @@ function tick(){
  audioState.hidden=!waiting||ready;
  audioState.textContent='自動再生は有効です。音声を再開しています。ブラウザーから許可を求められた場合だけ押してください。';
  if(waiting&&!ready)recoverAudio();
+ speakWhenReady();
  const preview=playbackMode==='preview'&&isPlaying();
- test.textContent=preview?'試聴を停止':'試しに鳴らす（2回）';
- test.disabled=startingPreview||(isPlaying()&&!preview);
+ test.textContent=preview&&!previewNight?'試聴を停止':'試しに鳴らす（2回）';
+ testNight.textContent=preview&&previewNight?'試聴を停止':'23:30のチャイムを試聴（アナウンス付き）';
+ test.disabled=startingPreview||(isPlaying()&&(!preview||previewNight));
+ testNight.disabled=startingPreview||(isPlaying()&&(!preview||!previewNight));
  void tryAlarm();
 }
 audioEnable.addEventListener('click',()=>{recoverAudio(true,true);tick()});
 // Normal interaction also grants audio permission without starting the schedule a second time.
-document.addEventListener('click',e=>{if(e.target.closest?.('#test,#audioEnable'))return;if(e.isTrusted&&times.length&&(!context||context.state!=='running'))recoverAudio(true,true)},true);
+document.addEventListener('click',e=>{if(e.target.closest?.('#test,#testNight,#audioEnable'))return;if(e.isTrusted&&times.length&&(!context||context.state!=='running'))recoverAudio(true,true)},true);
 document.addEventListener('keydown',e=>{if(e.isTrusted&&e.key!=='Escape'&&times.length&&(!context||context.state!=='running'))recoverAudio(true,true)},true);
-test.addEventListener('click',async()=>{
+async function startPreview(night){
  if(stopPreview())return;
  if(startingPreview||isPlaying())return;
- startingPreview=true;test.disabled=true;
- try{await unlock();if(play('preview'))setStatus('チャイムを2回再生しています。')}
+ previewNight=night;startingPreview=true;test.disabled=true;testNight.disabled=true;
+ try{await unlock();if(play('preview',night))setStatus(night?'23:30のチャイムとアナウンスを試聴しています。':'チャイムを2回再生しています。')}
  catch(e){setStatus('音声を再生できませんでした。')}
  finally{startingPreview=false;tick()}
-});
+}
+test.addEventListener('click',()=>startPreview(false));
+testNight.addEventListener('click',()=>startPreview(true));
 window.addEventListener('storage',e=>{
  if(e.key===VOLUME&&validVolume(e.newValue)){volume=Number(e.newValue);updateVolume()}
  if(e.key===KEY){const a=normalize(parsed(e.newValue,null));if(a){times=a;render()}}
